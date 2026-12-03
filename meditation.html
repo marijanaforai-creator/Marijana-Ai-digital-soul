@@ -268,10 +268,31 @@ async function renderProcessed(parts){
  const rendered=await offline.startRendering();return audioBufferToWav(rendered);
 }
 $("continueBtn").onclick=async()=>{
- const text=$("source").value.trim();if(!text)return;$("status").textContent="AI priprema nastavak…";$("continueBtn").disabled=true;
- try{const r=await fetch("/api/meditation-continue",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text,style:$("style").value})});const d=await r.json();if(!r.ok)throw new Error(d.error||"Greška");
- lastContinuation=d.continuation||"";$("continuation").textContent=lastContinuation;$("appendBtn").disabled=!lastContinuation;$("rewriteBtn").disabled=!lastContinuation;$("status").textContent="Nastavak je spreman.";
- }catch(e){$("status").textContent=e.message}finally{$("continueBtn").disabled=false}
+ const sourceText=$("source").value.trim();if(!sourceText)return;
+ let accumulated=lastContinuation;
+ const maxSteps=8;
+ $("continueBtn").disabled=true;$("appendBtn").disabled=true;$("rewriteBtn").disabled=true;
+ try{
+  let completed=false;
+  for(let step=1;step<=maxSteps;step++){
+   $("status").textContent="AI nastavlja meditaciju… korak "+step+" od "+maxSteps;
+   const context=[sourceText,accumulated].filter(Boolean).join("\n\n");
+   const r=await fetch("/api/meditation-continue",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:context,style:$("style").value})});
+   const d=await r.json();if(!r.ok)throw new Error(d.error||"Greška pri generisanju nastavka.");
+   const chunk=(d.continuation||"").trim();
+   if(chunk)accumulated=[accumulated,chunk].filter(Boolean).join("\n\n");
+   lastContinuation=accumulated;
+   $("continuation").textContent=lastContinuation||"AI još priprema tekst…";
+   $("appendBtn").disabled=!lastContinuation;$("rewriteBtn").disabled=!lastContinuation;
+   if(d.isComplete){completed=true;break}
+   if(!chunk)throw new Error("AI nije vratio novi segment. Već generisani tekst je sačuvan.");
+  }
+  $("status").textContent=completed?"Meditacija je završena. Svi segmenti su sačuvani u nastavku.": "Dodato je "+maxSteps+" segmenata. Klikni „Nastavi“ ponovo ako želiš još teksta.";
+ }catch(e){
+  $("status").textContent=(e.message||"Došlo je do greške.")+" Prethodno generisani tekst je sačuvan.";
+ }finally{
+  $("continueBtn").disabled=false;$("appendBtn").disabled=!lastContinuation;$("rewriteBtn").disabled=!lastContinuation;
+ }
 };
 $("generateNarrationBtn").onclick=async()=>{
  const topic=$("narrationTopic").value.trim();if(!topic){$("status").textContent="Upiši temu za AI naraciju.";return}
@@ -296,7 +317,7 @@ $("cloneVoiceBtn").onclick=async()=>{
 $("voice").addEventListener("change",()=>localStorage.setItem("meditationStudioActiveVoice",$("voice").value));
 try{const clones=JSON.parse(localStorage.getItem("meditationStudioVoiceClones")||"[]");for(const v of clones){if(v.id&&!Array.from($("voice").options).some(o=>o.value===v.id))$("voice").add(new Option(v.name||"Sačuvani klon",v.id))}const active=localStorage.getItem("meditationStudioActiveVoice");if(active&&Array.from($("voice").options).some(o=>o.value===active))$("voice").value=active}catch{}
 $("appendBtn").onclick=()=>{$("finalText").value=[$("source").value.trim(),lastContinuation].filter(Boolean).join("\n\n");$("status").textContent="Nastavak je dodat u finalnu skriptu."};
-$("rewriteBtn").onclick=async()=>{$("source").value=$("source").value.trim()+"\n\n"+lastContinuation;$("continueBtn").click()};
+$("rewriteBtn").onclick=async()=>{const combined=[$("source").value.trim(),lastContinuation].filter(Boolean).join("\n\n");$("source").value=combined;lastContinuation="";$("continuation").textContent="Ovde će se pojaviti novi nastavak."; $("continueBtn").click()};
 $("clearBtn").onclick=()=>{["source","finalText"].forEach(id=>$(id).value="");$("continuation").textContent="Ovde će se pojaviti nastavak. Tvoj originalni tekst ostaje odvojen i ne menja se.";lastContinuation="";$("appendBtn").disabled=true;$("rewriteBtn").disabled=true};
 $("generateBtn").onclick=async()=>{
  const text=$("finalText").value.trim()||[$("source").value.trim(),lastContinuation].filter(Boolean).join("\n\n");
