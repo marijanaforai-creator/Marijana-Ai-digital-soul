@@ -3,7 +3,8 @@ export default async function handler(req, res) {
   try {
     const { text, style = "Mirna meditacija", mode = "continue", durationMinutes = 3 } = req.body || {};
     if (typeof text !== "string" || !text.trim()) return res.status(400).json({ error: "Nedostaje tema ili tekst." });
-    if (text.length > 5000) return res.status(400).json({ error: "Tekst je predugačak." });
+    const maxTextLength = mode === "full" ? 5000 : 30000;
+    if (text.length > maxTextLength) return res.status(400).json({ error: "Tekst je predugačak." });
     if (!process.env.OPENAI_API_KEY) return res.status(500).json({ error: "OPENAI_API_KEY nije podešen na serveru." });
 
     let prompt;
@@ -18,13 +19,16 @@ Piši prirodno za toplu, mirnu AI naraciju. Koristi kratke, jasne rečenice i ob
 Umetni oznake [PAUZA: 3s] ili [PAUZA: 4s] na nekoliko prirodnih mesta za disanje i tišinu. Ne preteruj s oznakama.
 Ne dodaj naslov, objašnjenja, navodnike ni meta-komentare. Ne obećavaj medicinske ili terapijske rezultate.`;
     } else {
-      prompt = `Nastavi sledeću meditacionu skriptu na srpskom jeziku.
+      const contextText = text.trim().slice(-18000);
+      prompt = `Nastavi sledeću meditacionu skriptu na srpskom jeziku, latinicom i ekavicom.
 Stil: ${style}.
-Nastavi tačno od poslednje misli. Ne ponavljaj korisnikov tekst. Piši prirodno za spor, umirujući glas.
-Ne dodaj naslove, objašnjenja, navodnike ni meta-komentare. Napravi jedan koherentan nastavak od približno 120-180 reči.
+Nastavi tačno od poslednje misli iz priloženog teksta. Ne ponavljaj niti prepričavaj prethodni tekst. Piši prirodno za spor, umirujući glas, sa kratkim rečenicama i nežnim prelazima.
+Napiši sledeći koherentan segment od približno 220-300 reči. Ne dodaj naslov, objašnjenja, navodnike ni meta-komentare.
+Ako meditacija još nije prirodno završena, nastavi sadržaj i nemoj je zaključivati. Kada je meditacija zaista došla do mirnog, potpunog završetka, završi tekst prikladnim završnim rečenicama i na samom kraju dodaj tačno ovaj marker: [[MEDITATION_COMPLETE]]
+Marker dodaj samo kada je meditacija završena. Nikada ga ne dodaj usred teksta.
 
-KORISNIKOV TEKST:
-${text.trim()}`;
+DOSADAŠNJI TEKST:
+${contextText}`;
     }
 
     const response = await fetch("https://api.openai.com/v1/responses", {
@@ -42,8 +46,12 @@ ${text.trim()}`;
     const data = await response.json();
     if (!response.ok) return res.status(response.status).json({ error: data?.error?.message || "AI greška." });
 
-    const continuation = data.output_text || data.output?.flatMap(x => x.content || []).map(x => x.text || "").join("") || "";
-    return res.status(200).json({ continuation: continuation.trim() });
+    const rawOutput = data.output_text || data.output?.flatMap(x => x.content || []).map(x => x.text || "").join("") || "";
+    const marker = "[[MEDITATION_COMPLETE]]";
+    const isComplete = rawOutput.includes(marker);
+    const continuation = rawOutput.replaceAll(marker, "").trim();
+    if (!continuation && !isComplete) return res.status(502).json({ error: "AI nije vratio nastavak teksta. Pokušaj ponovo." });
+    return res.status(200).json({ continuation, isComplete });
   } catch {
     return res.status(500).json({ error: "Došlo je do greške pri generisanju naracije. Pokušaj ponovo." });
   }
